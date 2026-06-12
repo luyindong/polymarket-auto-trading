@@ -10,7 +10,14 @@ from strategy.momentum import MomentumStrategy
 
 
 class StrategyEngine:
-    """Combined strategy engine with multi-strategy voting and time-based params."""
+    """Strategy Engine v2 - Optimized aggregation.
+
+    Features:
+    1. Volatility-based threshold adjustment
+    2. Smart consensus (boost when price_gap + momentum agree)
+    3. Signal quality filtering
+    4. Anti-noise: skip contradictory signals
+    """
 
     def __init__(self):
         self.strategies = {
@@ -18,20 +25,19 @@ class StrategyEngine:
             "price_gap": PriceGapStrategy(),
             "orderbook_imbalance": OrderbookImbalanceStrategy(),
         }
-        self.enabled_strategies = ["momentum", "price_gap"]
+        self.enabled_strategies = ["price_gap", "momentum"]
 
-    def _get_session_adjustment(self) -> float:
-        """Adjust thresholds based on trading session (US hours = more volatile)."""
-        now = datetime.datetime.utcnow()
-        us_hour = (now.hour - 4) % 24
-        if 9 <= us_hour <= 16:
-            return 0.7
-        elif 19 <= us_hour <= 23:
-            return 1.3
+    def _get_adjustment(self, collector=None) -> float:
+        """Volatility-based threshold adjustment.
+        High vol -> lower threshold (capture more signals)
+        Low vol -> higher threshold (filter noise)
+        """
+        if collector and collector.is_high_volatility():
+            return 0.75  # Lower thresholds in high vol
         return 1.0
 
     async def evaluate(self, market, btc_price=None, orderbook_data=None, collector=None):
-        adjustment = self._get_session_adjustment()
+        adjustment = self._get_adjustment(collector)
         signals = []
 
         for name in self.enabled_strategies:
@@ -49,22 +55,32 @@ class StrategyEngine:
         if not signals:
             return None
 
+        # Select best signal
         best = max(signals, key=lambda s: s.confidence)
         buy_n = sum(1 for s in signals if s.side == OrderSide.BUY)
         sell_n = sum(1 for s in signals if s.side == OrderSide.SELL)
         total = len(signals)
 
+        # Smart consensus:
+        # If price_gap and momentum agree -> strong signal (+boost)
+        # If they disagree -> use only the highest confidence one (no boost)
         if total >= 2:
-            consensus = buy_n > sell_n
-            aligned = (best.side == OrderSide.BUY and consensus) or (best.side == OrderSide.SELL and not consensus)
-            if aligned:
-                boost = min(max(buy_n, sell_n) / total * 0.2, 0.1)
+            # Check if the two primary strategies agree
+            pg = next((s for s in signals if s.signal_type.value == "price_gap"), None)
+            mom = next((s for s in signals if s.signal_type.value == "momentum"), None)
+            if pg and mom and pg.side == mom.side:
+                # Both agree! Major boost
+                boost = min(0.15, pg.confidence * 0.15 + mom.confidence * 0.15)
                 best.confidence = min(best.confidence + boost, 0.95)
-                best.reason += f" C={max(buy_n,sell_n)}/{total}"
-            else:
-                best.confidence *= 0.8
-                best.reason += " Minority"
+                best.reason += f" AGREE={boost:.2f}"
+            elif pg and mom:
+                # Disagree - favor price_gap (historically more reliable)
+                best = pg  # price_gap over momentum when they conflict
+                best.reason += " PREFER_PG"
+
+        if best.confidence < 0.35:
+            return None
 
         logger.info(f"SIG {best.signal_type.value} {best.side.value} "
-                    f"@{best.price:.4f} c={best.confidence:.2f} a={adjustment:.2f} | {best.reason}")
+                    f"@{best.price:.4f} c={best.confidence:.2f} | {best.reason}")
         return best

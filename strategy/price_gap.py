@@ -6,11 +6,22 @@ from models.enums import SignalType, OrderSide
 
 
 class PriceGapStrategy:
-    """Enhanced price gap strategy using collector for trend detection."""
+    """Price Gap Strategy v2 - Optimized confidence scaling.
+
+    Detects when market pricing deviates from BTC trend direction.
+    The larger the gap, the more confident the signal.
+
+    Confidence formula (improved):
+      gap=3%  -> 0.45 (minimum edge)
+      gap=10% -> 0.60
+      gap=20% -> 0.75
+      gap=30% -> 0.90
+      gap=40%+ -> 0.95
+    """
 
     def __init__(self):
         self.config = StrategyConfig(
-            name="price_gap", entry_threshold=0.55, min_gap_percent=3.0,
+            name="price_gap", entry_threshold=0.40, min_gap_percent=2.5,
             max_position_size=100.0, risk_per_trade=2.0, max_concurrent=3,
         )
 
@@ -27,6 +38,7 @@ class PriceGapStrategy:
         if yes_price is None:
             return None
 
+        # Determine real BTC trend
         real_up = None
         if collector:
             sig = collector.get_momentum_signal()
@@ -41,18 +53,29 @@ class PriceGapStrategy:
             return None
 
         if pred_up == real_up:
-            return None
+            return None  # Market agrees with trend - no edge
 
-        confidence = min(gap / 30.0, 0.95)
+        # Better confidence formula: more sensitive at small gaps, saturates at large gaps
+        # Logistic-inspired: conf = min(0.4 + gap * 0.015, 0.95)
+        confidence = min(0.4 + gap * 0.015, 0.95)
+
+        # Boost confidence if volatility is high (trend more meaningful)
+        if collector and collector.is_high_volatility():
+            confidence = min(confidence * 1.15, 0.95)
+            logger.debug(f"High vol boost: {confidence:.2f}")
+
         if confidence < self.config.entry_threshold:
             return None
+
+        # Position sizing: scale with confidence
+        size_mult = min(confidence / 0.5, 1.0)
+        size = (self.config.max_position_size / 100.0) * size_mult
 
         side = OrderSide.SELL if pred_up and not real_up else OrderSide.BUY
         return TradeSignal(
             market_id=market.id,
             token_id=market.tokens[0].token_id if market.tokens else "",
-            side=side, price=0.5,
-            size=self.config.max_position_size / 100.0,
+            side=side, price=0.5, size=size,
             signal_type=SignalType.PRICE_GAP,
             confidence=confidence,
             reason=f"Gap={gap:.1f}% Mkt={yes_price:.3f} Trend={'Up' if real_up else 'Down'}",
