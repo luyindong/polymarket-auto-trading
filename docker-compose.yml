@@ -1,0 +1,16 @@
+version: "3.8"
+services:
+  polymarket-bot:
+    build: .
+    container_name: polymarket-auto-trading
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./.env:/app/.env
+    environment:
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+    restart: unless-stopped
+    command: python main.py run --web --port 8080

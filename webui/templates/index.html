@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Polymarket 自动交易面板</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0f1117;color:#e1e4e8}
+.container{max-width:1200px;margin:0 auto;padding:20px}
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;padding:16px 20px;background:#161b22;border-radius:12px;border:1px solid #30363d}
+.header h1{font-size:20px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:24px}
+.card{background:#161b22;border-radius:12px;padding:20px;border:1px solid #30363d}
+.card h3{font-size:13px;color:#8b949e;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:12px}
+.card .value{font-size:28px;font-weight:700}
+.green{color:#3fb950}.red{color:#f85149}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 14px;text-align:left;border-bottom:1px solid #21262d;font-size:13px}
+th{color:#8b949e;font-weight:600;text-transform:uppercase;font-size:11px}
+td{font-family:'SF Mono',monospace}
+.btn{padding:8px 20px;border-radius:8px;border:1px solid #30363d;background:#21262d;color:#e1e4e8;cursor:pointer;font-size:14px}
+.btn:hover{background:#30363d}
+.btn-primary{background:#238636;border-color:#2ea043}.btn-primary:hover{background:#2ea043}
+.btn-danger{background:#da3633;border-color:#f85149}.btn-danger:hover{background:#f85149}
+.controls{display:flex;gap:12px}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="header">
+<div><h1>Polymarket 自动交易</h1><div style="font-size:13px;color:#8b949e">BTC 5m 模拟交易</div></div>
+<div class="status"><span id="statusDot" style="width:10px;height:10px;border-radius:50%;background:#d29922;display:inline-block"></span><span id="statusText" style="font-size:14px">初始化...</span></div>
+</div>
+
+<div class="grid">
+<div class="card"><h3>BTC 价格</h3><div class="value" id="btcPrice">--</div></div>
+<div class="card"><h3>模拟收益</h3><div class="value green" id="pnlToday">$0.00</div></div>
+<div class="card"><h3>胜率</h3><div class="value" id="winRateVal">0%</div><div class="sub" id="tradeStats"></div></div>
+<div class="card"><h3>交易次数</h3><div class="value" id="tradesToday">0</div></div>
+</div>
+
+<div class="card" style="margin-bottom:24px">
+<h3>活跃市场 <span id="marketCount" style="color:#8b949e">(0)</span></h3>
+<table><thead><tr><th>时间</th><th>Up</th><th>Down</th><th>量</th></tr></thead><tbody id="marketsBody"><tr><td colspan="4" style="color:#8b949e;text-align:center">搜索中...</td></tr></tbody></table>
+</div>
+
+<div class="card" style="margin-bottom:24px">
+<h3>交易信号</h3>
+<table><thead><tr><th>时间</th><th>类型</th><th>方向</th><th>信心</th><th>收益</th><th>说明</th></tr></thead><tbody id="signalsBody"><tr><td colspan="6" style="color:#8b949e;text-align:center">等待信号...</td></tr></tbody></table>
+</div>
+</div>
+
+<script>
+function updateDashboard(s) {
+var dot=document.getElementById("statusDot");
+dot.style.background=s.system_status==="running"?"#3fb950":(s.system_status==="stopped"?"#f85149":"#d29922");
+document.getElementById("statusText").textContent=s.system_status||"idle";
+var b=s.btc_price;
+document.getElementById("btcPrice").textContent=b?"$"+Number(b).toLocaleString(undefined,{minimumFractionDigits:2}):"--";
+var p=s.pnl_today||0,e=document.getElementById("pnlToday");
+e.textContent=(p>=0?"+":"")+"$"+p.toFixed(2);e.className="value "+(p>=0?"green":"red");
+var w=s.wins||0,l=s.losses||0,t=w+l,r=t>0?Math.round(w/t*100):0;
+document.getElementById("winRateVal").textContent=r+"%";
+document.getElementById("tradeStats").textContent=w+"胜"+l+"负";
+document.getElementById("tradesToday").textContent=t;
+var m=s.markets||[];
+document.getElementById("marketCount").textContent="("+m.length+")";
+var mb=document.getElementById("marketsBody");
+if(m.length===0){mb.innerHTML="<tr><td colspan=4 style=color:#8b949e;text-align:center>搜索中...</td></tr>";}
+else{mb.innerHTML="";
+for(var i=0;i<m.length;i++){var mk=m[i],up=null,dn=null;
+for(var j=0;j<mk.tokens.length;j++){var o=mk.tokens[j].outcome.toLowerCase();if(o==="up"||o==="yes")up=mk.tokens[j].price;if(o==="down"||o==="no")dn=mk.tokens[j].price;}
+mb.innerHTML+="<tr><td style=font-size:12px>"+(mk.question?mk.question.substring(0,20)+"...":"--")+"</td><td>"+(up?(up*100).toFixed(1)+"%":"--")+"</td><td>"+(dn?(dn*100).toFixed(1)+"%":"--")+"</td><td>"+(mk.volume_24h?"$"+Number(mk.volume_24h).toFixed(0):"-")+"</td></tr>";}}
+var sg=s.signals||[],tb=document.getElementById("signalsBody");
+if(sg.length===0){tb.innerHTML="<tr><td colspan=6 style=color:#8b949e;text-align:center>等待信号...</td></tr>";}
+else{tb.innerHTML="";
+for(var i=sg.length-1;i>=Math.max(0,sg.length-15);i--){var x=sg[i];
+var ts="--";if(x.timestamp){var d=new Date(parseFloat(x.timestamp)*1000);if(!isNaN(d.getTime()))ts=d.toLocaleTimeString();}
+var dc=x.side==="BUY"?"green":(x.side==="SELL"?"red":"");
+var ps=x.pnl?(parseFloat(x.pnl)>=0?"+":"")+"$"+Math.abs(parseFloat(x.pnl)).toFixed(2):"--";
+var r=x.reason?x.reason.substring(0,50):"";
+tb.innerHTML+="<tr><td style=font-size:11px>"+ts+"</td><td>"+(x.signal_type||"")+"</td><td class="+dc+">"+(x.side||"")+"</td><td>"+(x.confidence?x.confidence+"%":"--")+"</td><td>"+ps+"</td><td style=color:#8b949e;font-size:11px>"+r+"</td></tr>";}}
+}
+setInterval(function(){fetch("/api/status").then(function(r){return r.json()}).then(updateDashboard).catch(function(){})},3000);
+</script>
+</body>
+</html>
